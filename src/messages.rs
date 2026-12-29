@@ -1,4 +1,7 @@
+#![allow(non_camel_case_types)]
+
 use std::convert::TryFrom;
+use std::fmt::Error;
 
 use crate::{constraints, reader::Reader};
 
@@ -36,7 +39,7 @@ impl TryFrom<u8> for ClientMessageType {
             25 => Ok(SSH_AGENTC_ADD_ID_CONSTRAINED),
             26 => Ok(SSH_AGENTC_ADD_SMARTCARD_KEY_CONSTRAINED),
             27 => Ok(SSH_AGENTC_EXTENSION),
-            _ => Err(""),
+            _ => Err(Error),
         }
     }
 }
@@ -106,21 +109,23 @@ pub enum ClientMessage<'a> {
     AddSmartcardKeyConstrained(SSH_AGENTC_ADD_SMARTCARD_KEY_CONSTRAINEDContent<'a>),
 }
 
-fn parse_client_message<'a>(buffer: &'a [u8]) -> Result<_, &str> {
-    let r = Reader::new(buffer);
+pub fn parse_client_message<'a>(buffer: &'a [u8]) -> Result<ClientMessage<'a>, Error> {
+    let mut r = Reader::new(buffer);
     let length = r.read_u32()? as usize;
     if length != r.size() {
-        return Err("Error");
+        return Err(Error);
     }
     let r#type = r.read_u8()?;
     use ClientMessageType::*;
     let parsed = match ClientMessageType::try_from(r#type)? {
-        SSH_AGENTC_REQUEST_IDENTITIES => SSH_AGENTC_REQUEST_IDENTITIESContent {},
+        SSH_AGENTC_REQUEST_IDENTITIES => {
+            ClientMessage::RequestIdentities(SSH_AGENTC_REQUEST_IDENTITIESContent {})
+        }
         SSH_AGENTC_SIGN_REQUEST => {
             let key_blob = r.read_string()?;
             let data = r.read_string()?;
             let flags = r.read_u32()?;
-            ClientMessage::SSH_AGENTC_SIGN_REQUEST(SSH_AGENTC_SIGN_REQUESTContent {
+            ClientMessage::SignRequest(SSH_AGENTC_SIGN_REQUESTContent {
                 key_blob,
                 data,
                 flags,
@@ -130,7 +135,7 @@ fn parse_client_message<'a>(buffer: &'a [u8]) -> Result<_, &str> {
             let key_type = r.read_string()?;
             let key_data = r.read_string()?; // TODO: read key data by key type
             let comment = r.read_string()?;
-            ClientMessage::SSH_AGENTC_ADD_IDENTITY(SSH_AGENTC_ADD_IDENTITYContent {
+            ClientMessage::AddIdentity(SSH_AGENTC_ADD_IDENTITYContent {
                 key_type,
                 key_data,
                 comment,
@@ -138,43 +143,38 @@ fn parse_client_message<'a>(buffer: &'a [u8]) -> Result<_, &str> {
         }
         SSH_AGENTC_REMOVE_IDENTITY => {
             let key_blob = r.read_string()?;
-            ClientMessage::SSH_AGENTC_REMOVE_IDENTITY(SSH_AGENTC_REMOVE_IDENTITYContent {
-                key_blob,
-            })
+            ClientMessage::RemoveIdentity(SSH_AGENTC_REMOVE_IDENTITYContent { key_blob })
         }
-        SSH_AGENTC_REMOVE_ALL_IDENTITIES => ClientMessage::SSH_AGENTC_REMOVE_ALL_IDENTITIES(
-            SSH_AGENTC_REMOVE_ALL_IDENTITIESContent {},
-        ),
+        SSH_AGENTC_REMOVE_ALL_IDENTITIES => {
+            ClientMessage::RemoveAllIdentities(SSH_AGENTC_REMOVE_ALL_IDENTITIESContent {})
+        }
         SSH_AGENTC_ADD_SMARTCARD_KEY => {
             let token_id = r.read_string()?;
             let pin = r.read_string()?;
-            ClientMessage::SSH_AGENTC_ADD_SMARTCARD_KEY(SSH_AGENTC_ADD_SMARTCARD_KEYContent {
-                token_id,
-                pin,
-            })
+            ClientMessage::AddSmartcardKey(SSH_AGENTC_ADD_SMARTCARD_KEYContent { token_id, pin })
         }
         SSH_AGENTC_REMOVE_SMARTCARD_KEY => {
             let token_id = r.read_string()?;
             let pin = r.read_string()?;
-            ClientMessage::SSH_AGENTC_REMOVE_SMARTCARD_KEY(SSH_AGENTC_REMOVE_SMARTCARD_KEYContent {
+            ClientMessage::RemoveSmartcardKey(SSH_AGENTC_REMOVE_SMARTCARD_KEYContent {
                 token_id,
                 pin,
             })
         }
         SSH_AGENTC_LOCK => {
             let passphrase = r.read_string()?;
-            ClientMessage::SSH_AGENTC_LOCK(SSH_AGENTC_LOCKContent { passphrase })
+            ClientMessage::Lock(SSH_AGENTC_LOCKContent { passphrase })
         }
         SSH_AGENTC_UNLOCK => {
             let passphrase = r.read_string()?;
-            ClientMessage::SSH_AGENTC_UNLOCK(SSH_AGENTC_UNLOCKContent { passphrase })
+            ClientMessage::Unlock(SSH_AGENTC_UNLOCKContent { passphrase })
         }
         SSH_AGENTC_ADD_ID_CONSTRAINED => {
             let key_type = r.read_string()?;
             let key_data = r.read_string()?; // TODO: read key data by key type
             let comment = r.read_string()?;
             let constraints = r.read_string()?; // TODO: implement constraints
-            ClientMessage::SSH_AGENTC_ADD_ID_CONSTRAINED(SSH_AGENTC_ADD_ID_CONSTRAINEDContent {
+            ClientMessage::AddIdConstrained(SSH_AGENTC_ADD_ID_CONSTRAINEDContent {
                 key_type,
                 key_data,
                 comment,
@@ -185,14 +185,17 @@ fn parse_client_message<'a>(buffer: &'a [u8]) -> Result<_, &str> {
             let token_id = r.read_string()?;
             let pin = r.read_string()?;
             let constraints = r.read_string()?; // TODO: implement constraints
-            ClientMessage::SSH_AGENTC_ADD_SMARTCARD_KEY(SSH_AGENTC_ADD_SMARTCARD_KEYContent {
-                token_id,
-                pin,
-            })
+            ClientMessage::AddSmartcardKeyConstrained(
+                SSH_AGENTC_ADD_SMARTCARD_KEY_CONSTRAINEDContent {
+                    token_id,
+                    pin,
+                    constraints,
+                },
+            )
         }
-        SSH_AGENTC_EXTENSION => return Err("Not implemented"),
+        SSH_AGENTC_EXTENSION => return Err(Error),
     };
-    Ok(())
+    Ok(parsed)
 }
 
 #[repr(u8)]
@@ -217,7 +220,7 @@ impl TryFrom<u8> for ServerMessageType {
             14 => Ok(SSH_AGENT_SIGN_RESPONSE),
             28 => Ok(SSH_AGENT_EXTENSION_FAILURE),
             29 => Ok(SSH_AGENT_EXTENSION_RESPONSE),
-            _ => Err(""),
+            _ => Err(Error),
         }
     }
 }
@@ -233,7 +236,7 @@ pub struct SSH_AGENT_IDENTITIES_ANSWER_KEY<'a> {
 
 pub struct SSH_AGENT_IDENTITIES_ANSWERContent<'a> {
     nkeys: u32,
-    keys: &'a [SSH_AGENT_IDENTITIES_ANSWER_KEY<'a>],
+    keys: Vec<SSH_AGENT_IDENTITIES_ANSWER_KEY<'a>>,
 }
 
 pub struct SSH_AGENT_SIGN_RESPONSEContent<'a> {
@@ -244,7 +247,7 @@ pub struct SSH_AGENT_EXTENSION_FAILUREContent;
 
 pub struct SSH_AGENT_EXTENSION_RESPONSEContent<'a> {
     query: &'a [u8], // always "query"
-    supported_extension_types: &'a [&'a [u8]],
+    supported_extension_types: Vec<&'a [u8]>,
 }
 
 pub enum ServerMessage<'a> {
@@ -256,11 +259,11 @@ pub enum ServerMessage<'a> {
     ExtensionResponse(SSH_AGENT_EXTENSION_RESPONSEContent<'a>),
 }
 
-fn parse_server_message<'a>(buffer: &'a [u8]) -> Result<_, &str> {
-    let r = Reader::new(buffer);
+pub fn parse_server_message<'a>(buffer: &'a [u8]) -> Result<ServerMessage<'a>, Error> {
+    let mut r = Reader::new(buffer);
     let length = r.read_u32()? as usize;
     if length != r.size() {
-        return Err("Error");
+        return Err(Error);
     }
     let r#type = r.read_u8()?;
     use ServerMessageType::*;
@@ -270,16 +273,13 @@ fn parse_server_message<'a>(buffer: &'a [u8]) -> Result<_, &str> {
         SSH_AGENT_IDENTITIES_ANSWER => {
             let nkeys = r.read_u32()?;
             let mut keys = vec![];
-            for _ in nkeys {
+            for _ in 0..nkeys {
                 let key_blob = r.read_string()?;
                 let comment = r.read_string()?;
                 let key = SSH_AGENT_IDENTITIES_ANSWER_KEY { key_blob, comment };
                 keys.push(key);
             }
-            ServerMessage::IdentitiesAnswer(SSH_AGENT_IDENTITIES_ANSWERContent {
-                nkeys: nkeys,
-                keys: &keys,
-            })
+            ServerMessage::IdentitiesAnswer(SSH_AGENT_IDENTITIES_ANSWERContent { nkeys, keys })
         }
         SSH_AGENT_SIGN_RESPONSE => {
             let signature = r.read_string()?;
@@ -290,15 +290,15 @@ fn parse_server_message<'a>(buffer: &'a [u8]) -> Result<_, &str> {
         }
         SSH_AGENT_EXTENSION_RESPONSE => {
             let query = r.read_string()?;
-            let supported_extension_types = vec![];
+            let mut supported_extension_types = vec![];
             while let Ok(supported_extension) = r.read_string() {
                 supported_extension_types.push(supported_extension);
             }
             ServerMessage::ExtensionResponse(SSH_AGENT_EXTENSION_RESPONSEContent {
-                query: query,
-                supported_extension_types: &supported_extension_types,
+                query,
+                supported_extension_types,
             })
         }
     };
-    Ok(())
+    Ok(parsed)
 }
