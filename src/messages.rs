@@ -94,7 +94,7 @@ pub struct SSH_AGENTC_ADD_ID_CONSTRAINEDContent<'a> {
     key_type: &'a [u8],
     key_data: KeyStructure<'a>,
     comment: &'a [u8],
-    constraints: &'a [u8],
+    constraints: Vec<constraints::ConstraintStructure<'a>>,
 }
 
 pub struct SSH_AGENTC_ADD_SMARTCARD_KEYContent<'a> {
@@ -105,7 +105,7 @@ pub struct SSH_AGENTC_ADD_SMARTCARD_KEYContent<'a> {
 pub struct SSH_AGENTC_ADD_SMARTCARD_KEY_CONSTRAINEDContent<'a> {
     token_id: &'a [u8],
     pin: &'a [u8],
-    constraints: &'a [u8],
+    constraints: Vec<constraints::ConstraintStructure<'a>>,
 }
 
 pub struct SSH_AGENTC_REMOVE_IDENTITYContent<'a> {
@@ -317,7 +317,31 @@ pub fn parse_client_message<'a>(buffer: &'a [u8]) -> Result<ClientMessage<'a>, E
                 _ => Err(Error),
             }?;
             let comment = r.read_string()?;
-            let constraints = r.read_string()?; // TODO: implement constraints
+            let mut constraints = vec![];
+            while let Ok(constraint_type) = r.read_u8() {
+                let constraint = match constraints::Constraints::try_from(constraint_type)? {
+                    constraints::Constraints::SSH_AGENT_CONSTRAIN_LIFETIME => {
+                        let seconds = r.read_u32()?;
+                        constraints::ConstraintStructure::Lifetime(
+                            constraints::LifetimeConstraint { seconds },
+                        )
+                    }
+                    constraints::Constraints::SSH_AGENT_CONSTRAIN_CONFIRM => {
+                        constraints::ConstraintStructure::Confirm(constraints::ConfirmConstraint {})
+                    }
+                    constraints::Constraints::SSH_AGENT_CONSTRAIN_EXTENSION => {
+                        let extension_name = r.read_string()?;
+                        let extension_specific_details = r.read_string()?;
+                        constraints::ConstraintStructure::Extension(
+                            constraints::ExtensionConstraint {
+                                extension_name,
+                                extension_specific_details,
+                            },
+                        )
+                    }
+                };
+                constraints.push(constraint);
+            }
             ClientMessage::AddIdConstrained(SSH_AGENTC_ADD_ID_CONSTRAINEDContent {
                 key_type,
                 key_data,
@@ -328,7 +352,31 @@ pub fn parse_client_message<'a>(buffer: &'a [u8]) -> Result<ClientMessage<'a>, E
         SSH_AGENTC_ADD_SMARTCARD_KEY_CONSTRAINED => {
             let token_id = r.read_string()?;
             let pin = r.read_string()?;
-            let constraints = r.read_string()?; // TODO: implement constraints
+            let mut constraints = vec![];
+            while let Ok(constraint_type) = r.read_u8() {
+                let constraint = match constraints::Constraints::try_from(constraint_type)? {
+                    constraints::Constraints::SSH_AGENT_CONSTRAIN_LIFETIME => {
+                        let seconds = r.read_u32()?;
+                        constraints::ConstraintStructure::Lifetime(
+                            constraints::LifetimeConstraint { seconds },
+                        )
+                    }
+                    constraints::Constraints::SSH_AGENT_CONSTRAIN_CONFIRM => {
+                        constraints::ConstraintStructure::Confirm(constraints::ConfirmConstraint {})
+                    }
+                    constraints::Constraints::SSH_AGENT_CONSTRAIN_EXTENSION => {
+                        let extension_name = r.read_string()?;
+                        let extension_specific_details = r.read_string()?;
+                        constraints::ConstraintStructure::Extension(
+                            constraints::ExtensionConstraint {
+                                extension_name,
+                                extension_specific_details,
+                            },
+                        )
+                    }
+                };
+                constraints.push(constraint);
+            }
             ClientMessage::AddSmartcardKeyConstrained(
                 SSH_AGENTC_ADD_SMARTCARD_KEY_CONSTRAINEDContent {
                     token_id,
