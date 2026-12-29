@@ -1,9 +1,11 @@
 #![allow(non_camel_case_types)]
 
-use std::f32::consts::E;
+use std::convert::TryFrom;
 use std::fmt::Error;
-use std::{convert::TryFrom, io::Read};
 
+use crate::keys::key_decoder::{
+    DssKeyStructure, EcdsaKeyStructure, EdKeyStructure, KeyStructure, RsaKeyStructure,
+};
 use crate::{constraints, reader::Reader};
 
 #[repr(u8)]
@@ -49,45 +51,10 @@ pub struct SSH_AGENTC_REQUEST_IDENTITIESContent;
 
 pub struct SSH_AGENTC_REMOVE_ALL_IDENTITIESContent;
 
-pub struct DssKeyStructure<'a> {
-    p: &'a [u8],
-    q: &'a [u8],
-    g: &'a [u8],
-    y: &'a [u8],
-    x: &'a [u8],
-}
-
-pub struct EcdsaKeyStructure<'a> {
-    ecdsa_curve_name: &'a [u8],
-    Q: &'a [u8],
-    d: &'a [u8],
-}
-
-pub struct EdKeyStructure<'a> {
-    enc_a: &'a [u8],
-    k_and_enc_a: &'a [u8],
-}
-
-pub struct RsaKeyStructure<'a> {
-    n: &'a [u8],
-    e: &'a [u8],
-    d: &'a [u8],
-    iqmp: &'a [u8],
-    p: &'a [u8],
-    q: &'a [u8],
-}
-
-pub enum KeyStructure<'a> {
-    Dss(DssKeyStructure<'a>),
-    Ecdsa(EcdsaKeyStructure<'a>),
-    Ed(EdKeyStructure<'a>),
-    Rsa(RsaKeyStructure<'a>),
-}
-
 pub struct SSH_AGENTC_ADD_IDENTITYContent<'a> {
-    key_type: &'a [u8],
-    key_data: KeyStructure<'a>,
-    comment: &'a [u8],
+    pub key_type: &'a [u8],
+    pub key_data: KeyStructure<'a>,
+    pub comment: &'a [u8],
 }
 
 pub struct SSH_AGENTC_ADD_ID_CONSTRAINEDContent<'a> {
@@ -143,30 +110,6 @@ pub enum ClientMessage<'a> {
     Unlock(SSH_AGENTC_UNLOCKContent<'a>),
     AddIdConstrained(SSH_AGENTC_ADD_ID_CONSTRAINEDContent<'a>),
     AddSmartcardKeyConstrained(SSH_AGENTC_ADD_SMARTCARD_KEY_CONSTRAINEDContent<'a>),
-}
-
-enum SshKeyAlgorithms {
-    SshDss,
-    EcdsaSha2Nistp256,
-    EcdsaSha2Nistp384,
-    EcdsaSha2Nistp521,
-    SshEd25519,
-    SshEd448,
-    SshRsa,
-}
-
-impl SshKeyAlgorithms {
-    fn as_str(self) -> &'static str {
-        match self {
-            SshKeyAlgorithms::SshDss => "ssh-dss",
-            SshKeyAlgorithms::EcdsaSha2Nistp256 => "ecdsa-sha2-nistp256",
-            SshKeyAlgorithms::EcdsaSha2Nistp384 => "ecdsa-sha2-nistp384",
-            SshKeyAlgorithms::EcdsaSha2Nistp521 => "ecdsa-sha2-nistp521",
-            SshKeyAlgorithms::SshEd25519 => "ssh-ed25519",
-            SshKeyAlgorithms::SshEd448 => "ssh-ed448",
-            SshKeyAlgorithms::SshRsa => "ssh-rsa",
-        }
-    }
 }
 
 pub fn parse_client_message<'a>(buffer: &'a [u8]) -> Result<ClientMessage<'a>, Error> {
