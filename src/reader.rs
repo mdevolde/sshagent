@@ -2,7 +2,7 @@ pub struct Reader<'a> {
     buffer: &'a [u8],
 }
 
-impl <'a> Reader<'a> {
+impl<'a> Reader<'a> {
     pub fn new(buffer: &'a [u8]) -> Self {
         Self { buffer }
     }
