@@ -1,7 +1,8 @@
 #![allow(non_camel_case_types)]
 
-use std::convert::TryFrom;
+use std::f32::consts::E;
 use std::fmt::Error;
+use std::{convert::TryFrom, io::Read};
 
 use crate::{constraints, reader::Reader};
 
@@ -48,15 +49,50 @@ pub struct SSH_AGENTC_REQUEST_IDENTITIESContent;
 
 pub struct SSH_AGENTC_REMOVE_ALL_IDENTITIESContent;
 
+pub struct DssKeyStructure<'a> {
+    p: &'a [u8],
+    q: &'a [u8],
+    g: &'a [u8],
+    y: &'a [u8],
+    x: &'a [u8],
+}
+
+pub struct EcdsaKeyStructure<'a> {
+    ecdsa_curve_name: &'a [u8],
+    Q: &'a [u8],
+    d: &'a [u8],
+}
+
+pub struct EdKeyStructure<'a> {
+    enc_a: &'a [u8],
+    k_and_enc_a: &'a [u8],
+}
+
+pub struct RsaKeyStructure<'a> {
+    n: &'a [u8],
+    e: &'a [u8],
+    d: &'a [u8],
+    iqmp: &'a [u8],
+    p: &'a [u8],
+    q: &'a [u8],
+}
+
+pub enum KeyStructure<'a> {
+    Dss(DssKeyStructure<'a>),
+    Ecdsa(EcdsaKeyStructure<'a>),
+    Ed(EdKeyStructure<'a>),
+    Rsa(RsaKeyStructure<'a>),
+}
+
 pub struct SSH_AGENTC_ADD_IDENTITYContent<'a> {
     key_type: &'a [u8],
-    key_data: &'a [u8],
+    key_data: KeyStructure<'a>,
     comment: &'a [u8],
 }
 
 pub struct SSH_AGENTC_ADD_ID_CONSTRAINEDContent<'a> {
     key_type: &'a [u8],
-    key_data: &'a [u8],
+    key_data: KeyStructure<'a>,
     comment: &'a [u8],
     constraints: &'a [u8],
 }
@@ -109,6 +145,30 @@ pub enum ClientMessage<'a> {
     AddSmartcardKeyConstrained(SSH_AGENTC_ADD_SMARTCARD_KEY_CONSTRAINEDContent<'a>),
 }
 
+enum SshKeyAlgorithms {
+    SshDss,
+    EcdsaSha2Nistp256,
+    EcdsaSha2Nistp384,
+    EcdsaSha2Nistp521,
+    SshEd25519,
+    SshEd448,
+    SshRsa,
+}
+
+impl SshKeyAlgorithms {
+    fn as_str(self) -> &'static str {
+        match self {
+            SshKeyAlgorithms::SshDss => "ssh-dss",
+            SshKeyAlgorithms::EcdsaSha2Nistp256 => "ecdsa-sha2-nistp256",
+            SshKeyAlgorithms::EcdsaSha2Nistp384 => "ecdsa-sha2-nistp384",
+            SshKeyAlgorithms::EcdsaSha2Nistp521 => "ecdsa-sha2-nistp521",
+            SshKeyAlgorithms::SshEd25519 => "ssh-ed25519",
+            SshKeyAlgorithms::SshEd448 => "ssh-ed448",
+            SshKeyAlgorithms::SshRsa => "ssh-rsa",
+        }
+    }
+}
+
 pub fn parse_client_message<'a>(buffer: &'a [u8]) -> Result<ClientMessage<'a>, Error> {
     let mut r = Reader::new(buffer);
     let length = r.read_u32()? as usize;
@@ -133,7 +193,50 @@ pub fn parse_client_message<'a>(buffer: &'a [u8]) -> Result<ClientMessage<'a>, E
         }
         SSH_AGENTC_ADD_IDENTITY => {
             let key_type = r.read_string()?;
-            let key_data = r.read_string()?; // TODO: read key data by key type
+
+            let key_data = match str::from_utf8(key_type).map_err(|_| Error)? {
+                "ssh-dss" => {
+                    let p = r.read_mpint()?;
+                    let q = r.read_mpint()?;
+                    let g = r.read_mpint()?;
+                    let y = r.read_mpint()?;
+                    let x = r.read_mpint()?;
+                    Ok(KeyStructure::Dss(DssKeyStructure { p, q, g, y, x }))
+                }
+                "ecdsa-sha2-nistp256" | "ecdsa-sha2-nistp384" | "ecdsa-sha2-nistp521" => {
+                    let ecdsa_curve_name = r.read_string()?;
+                    let Q = r.read_string()?;
+                    let d = r.read_mpint()?;
+                    Ok(KeyStructure::Ecdsa(EcdsaKeyStructure {
+                        ecdsa_curve_name,
+                        Q,
+                        d,
+                    }))
+                }
+                "ssh-ed25519" | "ssh-ed448" => {
+                    let enc_a = r.read_string()?;
+                    let k_and_enc_a = r.read_string()?;
+                    Ok(KeyStructure::Ed(EdKeyStructure { enc_a, k_and_enc_a }))
+                }
+                "ssh-rsa" => {
+                    let n = r.read_mpint()?;
+                    let e = r.read_mpint()?;
+                    let d = r.read_mpint()?;
+                    let iqmp = r.read_mpint()?;
+                    let p = r.read_mpint()?;
+                    let q = r.read_mpint()?;
+                    Ok(KeyStructure::Rsa(RsaKeyStructure {
+                        n,
+                        e,
+                        d,
+                        iqmp,
+                        p,
+                        q,
+                    }))
+                }
+                _ => Err(Error),
+            }?;
+
             let comment = r.read_string()?;
             ClientMessage::AddIdentity(SSH_AGENTC_ADD_IDENTITYContent {
                 key_type,
@@ -171,7 +274,48 @@ pub fn parse_client_message<'a>(buffer: &'a [u8]) -> Result<ClientMessage<'a>, E
         }
         SSH_AGENTC_ADD_ID_CONSTRAINED => {
             let key_type = r.read_string()?;
-            let key_data = r.read_string()?; // TODO: read key data by key type
+            let key_data = match str::from_utf8(key_type).map_err(|_| Error)? {
+                "ssh-dss" => {
+                    let p = r.read_mpint()?;
+                    let q = r.read_mpint()?;
+                    let g = r.read_mpint()?;
+                    let y = r.read_mpint()?;
+                    let x = r.read_mpint()?;
+                    Ok(KeyStructure::Dss(DssKeyStructure { p, q, g, y, x }))
+                }
+                "ecdsa-sha2-nistp256" | "ecdsa-sha2-nistp384" | "ecdsa-sha2-nistp521" => {
+                    let ecdsa_curve_name = r.read_string()?;
+                    let Q = r.read_string()?;
+                    let d = r.read_mpint()?;
+                    Ok(KeyStructure::Ecdsa(EcdsaKeyStructure {
+                        ecdsa_curve_name,
+                        Q,
+                        d,
+                    }))
+                }
+                "ssh-ed25519" | "ssh-ed448" => {
+                    let enc_a = r.read_string()?;
+                    let k_and_enc_a = r.read_string()?;
+                    Ok(KeyStructure::Ed(EdKeyStructure { enc_a, k_and_enc_a }))
+                }
+                "ssh-rsa" => {
+                    let n = r.read_mpint()?;
+                    let e = r.read_mpint()?;
+                    let d = r.read_mpint()?;
+                    let iqmp = r.read_mpint()?;
+                    let p = r.read_mpint()?;
+                    let q = r.read_mpint()?;
+                    Ok(KeyStructure::Rsa(RsaKeyStructure {
+                        n,
+                        e,
+                        d,
+                        iqmp,
+                        p,
+                        q,
+                    }))
+                }
+                _ => Err(Error),
+            }?;
             let comment = r.read_string()?;
             let constraints = r.read_string()?; // TODO: implement constraints
             ClientMessage::AddIdConstrained(SSH_AGENTC_ADD_ID_CONSTRAINEDContent {
